@@ -105,6 +105,7 @@ void WebConnection::connect(const std::string_view host, uint16_t port, const st
 
     m_connected = false;
     m_connecting = true;
+    m_remoteClosed = false;
     m_connectCallback = connectCallback;
 
     std::string ip = std::string(host);
@@ -159,7 +160,10 @@ void WebConnection::connect(const std::string_view host, uint16_t port, const st
 
     emscripten_websocket_set_onclose_callback(m_websocket, this, ([](int /*eventType*/, const EmscriptenWebSocketCloseEvent* /*event*/, void* userData) -> EM_BOOL {
         WebConnection* webConnection = static_cast<WebConnection*>(userData);
-        webConnection->onSocketClosed(asio::error::connection_reset);
+        if (webConnection->m_connected)
+            webConnection->m_remoteClosed = true; // read() entrega antes lo que quede (p. ej. el motivo del rechazo)
+        else
+            webConnection->onSocketClosed(asio::error::connection_reset);
         return EM_TRUE;
     }));
 
@@ -253,6 +257,10 @@ void WebConnection::read(const uint16_t size, const RecvCallback& callback, int 
         available = m_inputStream.size();
     }
     if (available < size) {
+        if (m_remoteClosed) {
+            onSocketClosed(asio::error::eof);
+            return;
+        }
         emscripten_thread_sleep(10);
         g_dispatcher.addEvent(std::move(retry));
         return;

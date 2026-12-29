@@ -90,6 +90,7 @@ protected:
     std::shared_ptr<asio::streambuf> m_outputStream;
     bool m_connected{ false };
     bool m_connecting{ false };
+    std::atomic_bool m_remoteClosed{ false };
     stdext::timer m_activityTimer;
 
     asio::streambuf m_inputStream;
