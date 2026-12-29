@@ -44,8 +44,12 @@ void DrawPoolManager::init(const uint16_t spriteSize)
     auto mapAtlasSize = g_configs.getPublicConfig().graphics.mapAtlasSize;
     auto foregroundAtlasSize = g_configs.getPublicConfig().graphics.foregroundAtlasSize;
 
-    if (mapAtlasSize == 0)
-        mapAtlasSize = g_graphics.getMaxTextureSize();
+    // 8192x8192 took 256 MB at once (system RAM with integrated graphics): 64 MB layers, only as many as needed.
+    // Cards that allow 32768 never had a map atlas (it overflowed the int16_t) and run fine without that extra memory.
+    if (mapAtlasSize == 0) {
+        const int maxSize = g_graphics.getMaxTextureSize();
+        mapAtlasSize = maxSize > INT16_MAX ? -1 : std::min<int>(maxSize, 4096);
+    }
 
     if (foregroundAtlasSize == 0)
         foregroundAtlasSize = g_graphics.getMaxTextureSize();
@@ -294,10 +298,10 @@ void DrawPoolManager::drawPool(const DrawPoolType type) {
     }
 }
 
-void DrawPoolManager::removeTextureFromAtlas(uint32_t id, bool smooth) {
+void DrawPoolManager::removeTextureFromAtlas(uint32_t id) {
     for (auto pool : m_pools) {
-        if (pool->m_atlas)
-            pool->m_atlas->removeTexture(id, smooth);
+        if (pool && pool->m_atlas)
+            pool->m_atlas->removeTexture(id);
     }
 }
 

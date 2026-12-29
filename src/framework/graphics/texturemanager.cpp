@@ -95,6 +95,35 @@ void TextureManager::liveReload()
     }, 1000);
 }
 
+// Nemesisot 24-dic: los modulos cargan al arrancar mas de 100 MB de imagenes que casi nunca se ven. De las grandes y sin
+// animacion solo se mira el tamano; el resto se lee al dibujarlas.
+static Size lazySize(const std::string& png)
+{
+    const auto u32 = [&](const size_t i) {
+        const auto* p = reinterpret_cast<const uint8_t*>(png.data()) + i;
+        return static_cast<uint32_t>(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3];
+    };
+
+    if (png.size() < 33 || png.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) != 0 || png.compare(12, 4, "IHDR") != 0)
+        return {};
+
+    const uint32_t w = u32(16), h = u32(20);
+    if (w == 0 || h == 0 || w > 8192 || h > 8192 || w * h * 4 < 64 * 1024)
+        return {};
+
+    for (size_t i = 8; i + 12 <= png.size();) {
+        if (png.compare(i + 4, 4, "acTL") == 0)
+            return {}; // animada
+        if (png.compare(i + 4, 4, "IDAT") == 0)
+            return Size(static_cast<int>(w), static_cast<int>(h));
+        const uint32_t len = u32(i);
+        if (len > png.size())
+            return {};
+        i += static_cast<size_t>(len) + 12;
+    }
+    return {};
+}
+
 TexturePtr TextureManager::getTexture(const std::string& fileName, const bool smooth)
 {
     TexturePtr texture;
@@ -131,7 +160,10 @@ TexturePtr TextureManager::getTexture(const std::string& fileName, const bool sm
             // load texture file data
             std::stringstream fin;
             g_resources.readFileStream(filePathEx, fin);
-            texture = loadTexture(fin);
+            if (const auto& size = lazySize(fin.str()); size.isValid() && filePath.find("/downloads") == std::string::npos)
+                texture = std::make_shared<Texture>(size, filePathEx);
+            else
+                texture = loadTexture(fin);
         } catch (const stdext::exception& e) {
             g_logger.error("Unable to load texture '{}': {}", fileName, e.what());;
         }

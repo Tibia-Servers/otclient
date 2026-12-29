@@ -92,6 +92,13 @@ public:
         m_offsetDirections[direction] = { .onTop = onTop,.offset = {x, y} };
     }
     void setShader(std::string_view name);
+
+    // Nemesisot 25-dic-2026: alas y auras de la tienda. Una imagen por direccion (0-3) y por capa
+    // (detras / delante del personaje); cada una con su propio desplazamiento.
+    void setLayer(uint8_t dir, bool onTop, const std::string& path, int16_t x, int16_t y);
+    void setMountShift(uint8_t dir, int16_t x, int16_t y) { if (dir < 4) m_mountShift[dir] = { x, y }; }
+    bool hasLayers() const { return m_hasLayers; }
+    void setOwnerState(Otc::Direction dir, bool visible, bool mounted, const Point& mountDisplacement);
     void setCanDrawOnUI(const bool canDraw) { m_canDrawOnUI = canDraw; }
     bool canDrawOnUI() { return m_canDrawOnUI; }
 
@@ -107,6 +114,15 @@ public:
     ThingType* getThingType() const;
 
 private:
+    struct Layer
+    {
+        std::string path;
+        Point offset;
+        TexturePtr texture;
+    };
+
+    void drawLayer(const Point& dest, bool isOnTop);
+
     int getCurrentAnimationPhase();
 
     struct DirControl
@@ -149,6 +165,12 @@ private:
 
     std::array<DirControl, Otc::Direction::NorthWest + 1> m_offsetDirections;
     std::string m_texturePath;
+
+    bool m_hasLayers{ false };
+    std::array<Layer, 8> m_layers; // direccion * 2 + delante
+    std::array<Point, 4> m_mountShift;
+    Point m_ownerShift;
+    bool m_ownerVisible{ true };
 
     Bounce m_bounce;
     Bounce m_pulse;

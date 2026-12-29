@@ -30,6 +30,7 @@ class Texture
 public:
     Texture();
     Texture(const Size& size);
+    Texture(const Size& size, std::string lazyFile);
     Texture(const ImagePtr& image, bool buildMipmaps = false, bool compress = false);
     virtual ~Texture();
 
@@ -48,7 +49,8 @@ public:
     const Size& getSize() const { return m_size; }
     auto getTransformMatrixId() const { return m_transformMatrixId; }
 
-    auto getAtlasRegion(Fw::TextureAtlasType type) const { return m_atlas[type]; }
+    const AtlasRegion* getAtlasRegion(Fw::TextureAtlasType type) const;
+    bool hasAtlasArea(Fw::TextureAtlasType type) const; // owned, even if it is not painted yet
     const AtlasRegion* getAtlasRegion() const;
 
     ticks_t getTime() const { return m_time; }
@@ -92,6 +94,7 @@ protected:
     uint16_t m_transformMatrixId{ 0 };
 
     ImagePtr m_image;
+    std::string m_lazyFile; // Nemesisot 24-dic: se lee la primera vez que se dibuja
 
     enum Prop : uint16_t
     {

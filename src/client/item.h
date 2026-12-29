@@ -23,6 +23,7 @@
 #pragma once
 
 #include "thing.h"
+#include "outfit.h"
 #include "framework/core/declarations.h"
 
 enum ItemAttr : uint8_t
@@ -92,6 +93,12 @@ public:
     void setTier(const uint8_t tier) { m_tier = tier; }
 
     int getCountOrSubType() { return m_countOrSubType; }
+    // TibiaRL2 13-dic-2026: total de municion del quiver equipado (lo manda el servidor)
+    void setAmmoTotal(const uint32_t total) { m_ammoTotal = total; }
+    uint32_t getAmmoTotal() const { return m_ammoTotal; }
+    // TibiaRL2 20-dic-2026: figura del podio (outfit, monstruo u objeto) dibujada por el motor, como el cliente oficial
+    void setPodium(const Outfit& outfit, uint8_t direction, bool platformVisible);
+    bool hasPodiumFigure() const { return m_podiumFigure != nullptr; }
     int getSubType();
     int getCount() { return isStackable() ? m_countOrSubType : 1; }
     int getClothSlot();
@@ -175,6 +182,9 @@ private:
     void internalDraw(int animationPhase, const Point& dest, const Color& color, bool drawThings, bool replaceColorShader, LightView* lightView = nullptr);
 
     uint16_t m_countOrSubType{ 0 };
+    uint32_t m_ammoTotal{ 0 };
+    CreaturePtr m_podiumFigure;
+    bool m_podiumPlatform{ true };
     uint32_t m_duration{ 0 };
     int64_t m_durationEnd{ 0 };
     bool m_decaying{ false };

@@ -833,6 +833,8 @@ void Client::registerLuaFunctions()
     g_lua.bindClassMemberFunction<Item>("getCount", &Item::getCount);
     g_lua.bindClassMemberFunction<Item>("getSubType", &Item::getSubType);
     g_lua.bindClassMemberFunction<Item>("getCountOrSubType", &Item::getCountOrSubType);
+    g_lua.bindClassMemberFunction<Item>("getAmmoTotal", &Item::getAmmoTotal);
+    g_lua.bindClassMemberFunction<Item>("hasPodiumFigure", &Item::hasPodiumFigure);
     g_lua.bindClassMemberFunction<Item>("getId", &Item::getId);
     g_lua.bindClassMemberFunction<Item>("getTooltip", &Item::getTooltip);
     g_lua.bindClassMemberFunction<Item>("getDurationTime", &Item::getDurationTime);
@@ -910,6 +912,8 @@ void Client::registerLuaFunctions()
     g_lua.bindClassMemberFunction<AttachedEffect>("isPermanent", &AttachedEffect::isPermanent);
     g_lua.bindClassMemberFunction<AttachedEffect>("setTransform", &AttachedEffect::setTransform);
     g_lua.bindClassMemberFunction<AttachedEffect>("setOffset", &AttachedEffect::setOffset);
+    g_lua.bindClassMemberFunction<AttachedEffect>("setLayer", &AttachedEffect::setLayer);
+    g_lua.bindClassMemberFunction<AttachedEffect>("setMountShift", &AttachedEffect::setMountShift);
     g_lua.bindClassMemberFunction<AttachedEffect>("setDirOffset", &AttachedEffect::setDirOffset);
     g_lua.bindClassMemberFunction<AttachedEffect>("setOnTopByDir", &AttachedEffect::setOnTopByDir);
     g_lua.bindClassMemberFunction<AttachedEffect>("setShader", &AttachedEffect::setShader);

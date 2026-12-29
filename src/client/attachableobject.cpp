@@ -103,6 +103,11 @@ void AttachableObject::onDetachEffect(const AttachedEffectPtr& effect, const boo
         effect->callLuaField("onDetach", attachedObjectToLuaObject());
 }
 
+bool AttachableObject::hasLayeredEffects() const
+{
+    return hasAttachedEffects() && std::ranges::any_of(m_data->attachedEffects, [](const auto& e) { return e->hasLayers(); });
+}
+
 void AttachableObject::clearAttachedEffects(const bool ignoreLuaEvent)
 {
     if (!hasAttachedEffects()) return;

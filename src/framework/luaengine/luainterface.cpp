@@ -582,18 +582,19 @@ int LuaInterface::luaScriptLoader(lua_State* L)
 
 int LuaInterface::lua_dofile(lua_State* L)
 {
-    ScopedState scopedState(g_lua, L);
-    const auto& file = g_lua.popString();
+    {
+        ScopedState scopedState(g_lua, L);
+        const auto& file = g_lua.popString();
 
-    try {
-        g_lua.loadScript(file);
-        g_lua.call(0, LUA_MULTRET);
-        return g_lua.stackSize();
-    } catch (stdext::exception& e) {
-        g_lua.pushString(e.what());
-        scopedState.restore();
-        return lua_error(L);
+        try {
+            g_lua.loadScript(file);
+            g_lua.call(0, LUA_MULTRET);
+            return g_lua.stackSize();
+        } catch (stdext::exception& e) {
+            g_lua.pushString(e.what());
+        }
     }
+    return lua_error(L); // outside catch, see luaCppFunctionCallback
 }
 
 int LuaInterface::lua_dofiles(lua_State* L)
@@ -618,18 +619,19 @@ int LuaInterface::lua_dofiles(lua_State* L)
 
 int LuaInterface::lua_loadfile(lua_State* L)
 {
-    ScopedState scopedState(g_lua, L);
-    const auto& fileName = g_lua.popString();
+    {
+        ScopedState scopedState(g_lua, L);
+        const auto& fileName = g_lua.popString();
 
-    try {
-        g_lua.loadScript(fileName);
-        return 1;
-    } catch (stdext::exception& e) {
-        g_lua.pushNil();
-        g_lua.pushString(e.what());
-        scopedState.restore();
-        return lua_error(L);
+        try {
+            g_lua.loadScript(fileName);
+            return 1;
+        } catch (stdext::exception& e) {
+            g_lua.pushNil();
+            g_lua.pushString(e.what());
+        }
     }
+    return lua_error(L); // outside catch, see luaCppFunctionCallback
 }
 
 int LuaInterface::luaErrorHandler(lua_State* L)
@@ -650,46 +652,46 @@ int LuaInterface::luaErrorHandler(lua_State* L)
 
 int LuaInterface::luaCppFunctionCallback(lua_State* L)
 {
-    ScopedState scopedState(g_lua, L);
-
-    // retrieves function pointer from userdata
-    const auto* const funcPtr = static_cast<LuaCppFunctionPtr*>(g_lua.popUpvalueUserdata());
-    assert(funcPtr);
-
     int numRets = 0;
+    bool failed = false;
 
-    // do the call
-    try {
-        ++g_lua.m_cppCallbackDepth;
-        numRets = (*(funcPtr->get()))(&g_lua);
-        --g_lua.m_cppCallbackDepth;
-        assert(numRets == g_lua.stackSize());
-    } catch (stdext::exception& e) {
-        --g_lua.m_cppCallbackDepth;
-        // cleanup stack
-        while (g_lua.stackSize() > 0)
-            g_lua.pop();
-        numRets = 0;
-        g_lua.pushString(fmt::format("C++ call failed: {}", g_lua.traceback(e.what())));
-        scopedState.restore();
-        return lua_error(L);
-    } catch (const std::exception& e) {
-        --g_lua.m_cppCallbackDepth;
-        while (g_lua.stackSize() > 0)
-            g_lua.pop();
-        numRets = 0;
-        g_lua.pushString(fmt::format("C++ std::exception: {}", g_lua.traceback(e.what())));
-        scopedState.restore();
-        return lua_error(L);
-    } catch (...) {
-        --g_lua.m_cppCallbackDepth;
-        while (g_lua.stackSize() > 0)
-            g_lua.pop();
-        numRets = 0;
-        g_lua.pushString(g_lua.traceback("Unknown C++ exception"));
-        scopedState.restore();
-        return lua_error(L);
+    {
+        ScopedState scopedState(g_lua, L);
+
+        // retrieves function pointer from userdata
+        const auto* const funcPtr = static_cast<LuaCppFunctionPtr*>(g_lua.popUpvalueUserdata());
+        assert(funcPtr);
+
+        const auto pushError = [](const std::string& error) {
+            --g_lua.m_cppCallbackDepth;
+            // cleanup stack
+            while (g_lua.stackSize() > 0)
+                g_lua.pop();
+            g_lua.pushString(error);
+        };
+
+        // do the call
+        try {
+            ++g_lua.m_cppCallbackDepth;
+            numRets = (*(funcPtr->get()))(&g_lua);
+            --g_lua.m_cppCallbackDepth;
+            assert(numRets == g_lua.stackSize());
+        } catch (const stdext::exception& e) {
+            pushError(fmt::format("C++ call failed: {}", g_lua.traceback(e.what())));
+            failed = true;
+        } catch (const std::exception& e) {
+            pushError(fmt::format("C++ std::exception: {}", g_lua.traceback(e.what())));
+            failed = true;
+        } catch (...) {
+            pushError(g_lua.traceback("Unknown C++ exception"));
+            failed = true;
+        }
     }
+
+    // lua_error() never returns: it must be called outside any catch block and with no C++ objects alive,
+    // otherwise LuaJIT's unwinding destroys them twice (heap corruption 0xc0000374 on Windows x64)
+    if (failed)
+        return lua_error(L);
 
     return numRets;
 }

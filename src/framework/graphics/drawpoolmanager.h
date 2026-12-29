@@ -114,7 +114,7 @@ public:
 
     bool isPreDrawing() const;
 
-    void removeTextureFromAtlas(uint32_t id, bool smooth);
+    void removeTextureFromAtlas(uint32_t id);
     std::string getAtlasStats() const;
 
     void setScreenShader(const PainterShaderProgramPtr& shader) { m_screenShader = shader; }

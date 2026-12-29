@@ -97,7 +97,8 @@ public:
 
     SpriteLayout spriteLayout = SpriteLayout::SIZE_32_32;
     std::atomic<SpriteLoadState> m_loadingState = SpriteLoadState::NONE;
-    std::unique_ptr<uint8_t[]> data;
+    std::shared_ptr<uint8_t[]> data; // solo con SpriteAppearances::m_dataMutex
+    uint64_t lastUse = 0;
     std::string file;
 };
 
@@ -116,7 +117,10 @@ public:
     void setPath(const std::string& path) { m_path = path; }
     std::string getPath() const { return m_path; }
 
-    bool loadSpriteSheet(const SpriteSheetPtr& sheet) const;
+    // Nemesisot 24-dic: las hojas descomprimidas (590 KB cada una) ya no se quedan para siempre: solo las ultimas usadas
+    bool loadSpriteSheet(const SpriteSheetPtr& sheet) { return getSheetData(sheet) != nullptr; }
+    std::shared_ptr<uint8_t[]> getSheetData(const SpriteSheetPtr& sheet);
+    void releaseSheets(size_t keep);
     void saveSheetToFileBySprite(int id, const std::string& file);
     void saveSheetToFile(const SpriteSheetPtr& sheet, const std::string& file);
     SpriteSheetPtr getSheetBySpriteId(int id, bool load = true) {
@@ -137,6 +141,9 @@ public:
 private:
     uint32_t m_spritesCount{ 0 };
     std::vector<SpriteSheetPtr> m_sheets;
+    std::vector<SpriteSheetPtr> m_loadedSheets;
+    std::mutex m_dataMutex;
+    uint64_t m_useCounter{ 0 };
     std::string m_path;
 };
 

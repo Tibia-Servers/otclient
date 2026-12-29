@@ -207,6 +207,8 @@ void Tile::drawCreature(const MapPosInfo& mapRect, const Point& dest, const int 
     // draw the local character if he is on a virtual tile, that is, his visual position is not the same as the server.
     if (!localPlayerDrawed && g_game.getLocalPlayer() && !g_game.getLocalPlayer()->isWalking() && g_game.getLocalPlayer()->getPosition() == m_position) {
         drawThing(g_game.getLocalPlayer(), dest, flags, drawElevation, lightView);
+        // TibiaRL2: tambien su nombre/vida/mana; sin esto el bloque parpadeaba al correr rapido (paso adelantado sin confirmar)
+        g_game.getLocalPlayer()->drawInformation(mapRect, dest, flags);
     }
 }
 

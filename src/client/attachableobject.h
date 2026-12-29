@@ -63,6 +63,7 @@ public:
     const std::vector<UIWidgetPtr>& getAttachedWidgets() { return m_data ? m_data->attachedWidgets : EMPTY_ATTACHED_WIDGETS; };
     bool hasAttachedWidgets() const { return m_data && !m_data->attachedWidgets.empty(); };
     bool hasAttachedEffects()  const { return m_data && !m_data->attachedEffects.empty(); };
+    bool hasLayeredEffects() const;
     bool hasAttachedParticles()  const { return m_data && !m_data->attachedParticles.empty(); };
 
     bool isWidgetAttached(const UIWidgetPtr& widget);

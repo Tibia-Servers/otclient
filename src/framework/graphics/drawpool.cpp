@@ -424,7 +424,7 @@ void DrawPool::PoolState::execute(DrawPool* pool) const {
     if (texture) {
         texture->create();
         g_painter->setTexture(texture);
-        if (texture->canCacheInAtlas() && pool->m_atlas && !texture->getAtlasRegion(pool->m_atlas->getType())) {
+        if (texture->canCacheInAtlas() && pool->m_atlas && !texture->hasAtlasArea(pool->m_atlas->getType())) {
             pool->m_atlas->addTexture(texture);
         }
     } else

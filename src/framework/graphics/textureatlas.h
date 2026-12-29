@@ -35,16 +35,17 @@ public:
     int16_t height;
     uint16_t transformMatrixId;
     Texture* atlas;
-    std::atomic_bool enabled;
+    bool smooth; // filter group (nearest/linear) that owns this area
+    std::atomic_bool enabled{ false };
 
     bool isEnabled() const {
         return enabled.load(std::memory_order_relaxed);
     }
 
     AtlasRegion(uint32_t tid, int16_t x, int16_t y, int8_t layer,
-                int16_t width, int16_t height, uint16_t transformId, Texture* atlas)
+                int16_t width, int16_t height, uint16_t transformId, Texture* atlas, bool smooth)
         : textureID(tid), x(x), y(y), layer(layer),
-        width(width), height(height), transformMatrixId(transformId), atlas(atlas) {
+        width(width), height(height), transformMatrixId(transformId), atlas(atlas), smooth(smooth) {
     }
 };
 
@@ -87,7 +88,7 @@ public:
     TextureAtlas(Fw::TextureAtlasType type, int size, bool smoothSupport = false);
 
     void addTexture(const TexturePtr& texture);
-    void removeTexture(uint32_t id, bool smooth);
+    void removeTexture(uint32_t id);
     bool canAdd(const TexturePtr& texture) const;
 
     Size getSize() const { return m_size; }

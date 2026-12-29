@@ -43,6 +43,7 @@ public:
     static bool hasSpeedFormula();
 
     void onCreate();
+    void keepLoaded() const override;
 
     void onAppear() override;
     void onDisappear() override;

@@ -52,6 +52,13 @@ Texture::Texture(const Size& size) : m_uniqueId(UID.fetch_add(1))
     setupFilters();
 }
 
+Texture::Texture(const Size& size, std::string lazyFile) : m_uniqueId(UID.fetch_add(1)), m_lazyFile(std::move(lazyFile))
+{
+    generateHash();
+    g_stats.addTexture();
+    setupSize(size);
+}
+
 Texture::Texture(const ImagePtr& image, const bool buildMipmaps, const bool compress) : m_uniqueId(UID.fetch_add(1))
 {
     generateHash();
@@ -69,8 +76,8 @@ Texture::~Texture()
     assert(!g_app.isTerminated());
 #endif
     if (g_graphics.ok() && m_id != 0) {
-        g_mainDispatcher.addEvent([id = m_id, smooth = isSmooth()]() mutable {
-            g_drawPool.removeTextureFromAtlas(id, smooth);
+        g_mainDispatcher.addEvent([id = m_id]() mutable {
+            g_drawPool.removeTextureFromAtlas(id);
             glDeleteTextures(1, &id);
         });
     }
@@ -79,6 +86,17 @@ Texture::~Texture()
 
 void Texture::create()
 {
+    if (!m_lazyFile.empty()) {
+        try {
+            m_image = Image::load(m_lazyFile);
+        } catch (const std::exception& e) {
+            g_logger.error("Unable to load texture '{}': {}", m_lazyFile, e.what());
+        }
+        if (!m_image)
+            m_image = std::make_shared<Image>(m_size); // vacia, para no reintentarlo en cada fotograma
+        m_lazyFile.clear();
+    }
+
     if (m_image) {
         createTexture();
         uploadPixels(m_image, getProp(buildMipmaps), getProp(compress));
@@ -141,7 +159,8 @@ void Texture::setSmooth(const bool smooth)
         bind();
         setupFilters();
     } else
-        g_drawPool.removeTextureFromAtlas(m_id, !smooth);
+        // The UI runs in its own thread: the atlas is only touched by the one that draws.
+        g_mainDispatcher.addEvent([id = m_id] { g_drawPool.removeTextureFromAtlas(id); });
 }
 
 void Texture::allowAtlasCache() {
@@ -175,8 +194,10 @@ void Texture::setUpsideDown(const bool upsideDown)
 
 void Texture::createTexture()
 {
-    if (g_graphics.ok() && m_id != 0)
+    if (g_graphics.ok() && m_id != 0) {
+        g_drawPool.removeTextureFromAtlas(m_id);
         glDeleteTextures(1, &m_id);
+    }
 
     glGenTextures(1, &m_id);
     assert(m_id != 0);
@@ -238,13 +259,20 @@ void Texture::setupTranformMatrix()
 
 const AtlasRegion* Texture::getAtlasRegion() const {
     if (g_drawPool.isValid() && g_drawPool.getAtlas()) {
-        if (const auto region = m_atlas[g_drawPool.getAtlas()->getType()]) {
-            return region->isEnabled() ? region : nullptr;
-        }
+        return getAtlasRegion(g_drawPool.getAtlas()->getType());
     }
 
     return nullptr;
 }
+
+const AtlasRegion* Texture::getAtlasRegion(const Fw::TextureAtlasType type) const {
+    const auto region = m_atlas[type];
+    // A released area is reused by another texture of the same size: without checking the owner,
+    // this texture would draw the other one's image until the client is restarted.
+    return region && region->textureID == m_id && region->isEnabled() ? region : nullptr;
+}
+
+bool Texture::hasAtlasArea(const Fw::TextureAtlasType type) const { return m_atlas[type] && m_atlas[type]->textureID == m_id; }
 
 void Texture::setupPixels(const int level, const Size& size, const uint8_t* pixels, const int channels, const bool
 #ifndef OPENGL_ES

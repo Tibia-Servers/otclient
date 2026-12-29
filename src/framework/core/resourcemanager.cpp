@@ -1293,6 +1293,9 @@ bool ResourceManager::launchCorrect(const std::vector<std::string>& args) { // c
         if (entry.path().extension() == m_binaryPath.extension()) {
             if (binary == entry.path())
                 continue;
+            // TibiaRL2: nunca borrar el exe con el nombre original (sin "-fecha"): es al que apuntan los accesos directos
+            if (entry.path().stem().string().find('-') == std::string::npos)
+                continue;
             std::error_code _ec;
             std::filesystem::remove(entry.path(), _ec);
         }
@@ -1302,8 +1305,19 @@ bool ResourceManager::launchCorrect(const std::vector<std::string>& args) { // c
         return false;
     }
 
-    if (binary == m_binaryPath)
+    if (binary == m_binaryPath) {
+        // TibiaRL2: si este es el exe nuevo con fecha ("nombre-123.exe"), se copia encima del original para que el
+        // acceso directo abra ya la version nueva; en el siguiente arranque se borra la copia con fecha.
+        // Si el original sigue abierto (bloqueado) no pasa nada: se reintenta en el siguiente arranque.
+        const auto stem = m_binaryPath.stem().string();
+        const auto dash = stem.find('-');
+        if (dash != std::string::npos) {
+            const auto original = path / (stem.substr(0, dash) + m_binaryPath.extension().string());
+            std::error_code _ec;
+            std::filesystem::copy_file(m_binaryPath, original, std::filesystem::copy_options::overwrite_existing, _ec);
+        }
         return false;
+    }
 
     g_platform.spawnProcess(binary.string(), args);
     return true;

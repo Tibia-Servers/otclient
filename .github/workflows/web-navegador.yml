@@ -1,0 +1,85 @@
+name: Cliente web (navegador)
+
+on:
+  push:
+    branches: [feat/web-navegador]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-navegador
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      VCPKG_ROOT: /home/runner/vcpkg
+      VCPKG_DEFAULT_BINARY_CACHE: /home/runner/vcpkg-cache
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends autoconf autoconf-archive automake libltdl-dev libtool libtool-bin ninja-build ccache
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" ~/.ccache
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/vcpkg-cache
+            ~/.ccache
+          key: web-${{ github.run_id }}
+          restore-keys: web-
+      - name: Emscripten y vcpkg
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git ~/emsdk
+          ~/emsdk/emsdk install latest && ~/emsdk/emsdk activate latest
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          cd "$VCPKG_ROOT" && git checkout "$(grep builtin-baseline "$GITHUB_WORKSPACE/vcpkg.json" | cut -d'"' -f4)" && ./bootstrap-vcpkg.sh -disableMetrics
+      - name: Configurar
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          emcc --version | head -1
+          cmake -G Ninja -S . -B build-emscripten \
+            -DWASM=ON \
+            -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$HOME/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake \
+            -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake \
+            -DVCPKG_TARGET_TRIPLET=wasm32-emscripten-pthread \
+            -DVCPKG_OVERLAY_TRIPLETS=$PWD/browser/triplets \
+            -DVCPKG_OVERLAY_PORTS=$PWD/browser/overlay-ports \
+            -DVCPKG_BUILD_TYPE=Release \
+            -DWASM_USE_WASM_EXCEPTIONS=OFF \
+            -DOPTIONS_ENABLE_IPO=OFF \
+            -DTOGGLE_BIN_FOLDER=ON \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=20 \
+            -DCMAKE_C_FLAGS="-pthread -matomics -mbulk-memory -fno-lto" \
+            -DCMAKE_CXX_FLAGS="-pthread -matomics -mbulk-memory -fno-lto -std=c++20 -D_LIBCPP_DISABLE_AVAILABILITY -fexperimental-library" \
+            -DCMAKE_EXE_LINKER_FLAGS="-pthread -matomics -mbulk-memory -s ALLOW_MEMORY_GROWTH=0 -s INITIAL_MEMORY=1610612736 -s USE_PTHREADS=1 -s PTHREAD_POOL_SIZE=4 -s WASM=1 -s NO_EXIT_RUNTIME=1 -fno-lto" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -fno-lto" \
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
+      - name: Compilar
+        run: |
+          source ~/emsdk/emsdk_env.sh
+          export EM_COMPILER_WRAPPER=ccache
+          cmake --build build-emscripten --target otclient -j3 -- -k 0
+          ls -la build-emscripten/bin
+      - name: Guardar cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/vcpkg-cache
+            ~/.ccache
+          key: web-${{ github.run_id }}
+      - name: Detalle de fallos de dependencias
+        if: failure()
+        run: |
+          for f in $(ls -t $VCPKG_ROOT/buildtrees/*/*-err.log $VCPKG_ROOT/buildtrees/*/*-out.log 2>/dev/null | head -4); do echo "== $f"; tail -40 "$f"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cliente-web
+          path: build-emscripten/bin
+          retention-days: 7

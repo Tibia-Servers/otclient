@@ -24,6 +24,8 @@
 
 #include "webconnection.h"
 
+#include <emscripten/em_asm.h>
+
 #include <framework/core/application.h>
 #include <client/game.h>
 
@@ -92,15 +94,17 @@ void WebConnection::connect(const std::string_view host, uint16_t port, const st
     std::string ip = std::string(host);
     ip.length() == 0 ? ip = "localhost" : ip;
 
-#ifdef NDEBUG
-    const std::string prefix = "wss://";
-#else
-    const std::string prefix = "ws://";
-#endif
+    // Nemesisot web: se habla con el puente de la misma pagina (/ws/<puerto>), nunca con otro servidor
+    char base[256] = {};
+    EM_ASM({
+        var u = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/';
+        for (var i = 0; i < u.length && i < $1 - 1; ++i) HEAPU8[$0 + i] = u.charCodeAt(i);
+        HEAPU8[$0 + i] = 0;
+    }, base, static_cast<int>(sizeof(base)));
 
     m_pthread = pthread_self();
 
-    const std::string url = prefix + ip + ":" + std::to_string(port);
+    const std::string url = std::string(base) + std::to_string(port);
     EmscriptenWebSocketCreateAttributes attributes =
     {
         url.c_str(),

@@ -21,6 +21,7 @@
  */
 
 #include "localplayer.h"
+#include <framework/graphics/screencapture.h>
 
 #include "container.h"
 #include "game.h"
@@ -310,6 +311,7 @@ void LocalPlayer::setHealth(const uint32_t health, const uint32_t maxHealth)
         const uint32_t oldMaxHealth = m_maxHealth;
         m_health = health;
         m_maxHealth = maxHealth;
+        g_screenCapture.setPlayerDead(health == 0);
 
         callLuaField("onHealthChange", health, maxHealth, oldHealth, oldMaxHealth);
 

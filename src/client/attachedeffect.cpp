@@ -67,7 +67,49 @@ AttachedEffectPtr AttachedEffect::clone()
         }
     }
 
+    for (auto& layer : obj->m_layers) {
+        if (!layer.path.empty())
+            layer.texture = g_textures.getTexture(layer.path, false);
+    }
+
     return obj;
+}
+
+void AttachedEffect::setLayer(const uint8_t dir, const bool onTop, const std::string& path, const int16_t x, const int16_t y) {
+    if (dir >= 4)
+        return;
+
+    m_hasLayers = true;
+    m_layers[dir * 2 + (onTop ? 1 : 0)] = { .path = path, .offset = { x, y }, .texture = nullptr };
+}
+
+void AttachedEffect::setOwnerState(const Otc::Direction dir, const bool visible, const bool mounted, const Point& mountDisplacement) {
+    m_ownerVisible = visible;
+    if (dir > Otc::West)
+        return;
+
+    m_direction = dir;
+    m_ownerShift = mounted ? m_mountShift[dir] - mountDisplacement : Point();
+}
+
+void AttachedEffect::drawLayer(const Point& dest, const bool isOnTop) {
+    if (!m_ownerVisible || (!m_canDrawOnUI && g_drawPool.getCurrentType() == DrawPoolType::FOREGROUND))
+        return;
+
+    const auto& layer = m_layers[std::min<int>(m_direction, Otc::West) * 2 + (isOnTop ? 1 : 0)];
+    if (!layer.texture)
+        return;
+
+    TexturePtr texture = layer.texture;
+    if (texture->isAnimatedTexture()) {
+        // detras y delante comparten fotograma y reloj: siempre van a la vez
+        const auto& animated = std::static_pointer_cast<AnimatedTexture>(texture);
+        texture = animated->get(m_frame, m_animationTimer);
+    }
+
+    const float scale = g_drawPool.getScaleFactor();
+    g_drawPool.addTexturedRect(Rect(dest + (m_ownerShift - layer.offset) * scale, texture->getSize() * scale),
+                               texture, Rect(Point(), texture->getSize()), Color::white);
 }
 
 int getBounce(const Bounce& bounce) {
@@ -79,6 +121,14 @@ int getBounce(const Bounce& bounce) {
 void AttachedEffect::draw(const Point& dest, const bool isOnTop, LightView* lightView, const bool drawThing) {
     if (m_transform)
         return;
+
+    if (m_hasLayers) {
+        if (drawThing)
+            drawLayer(dest, isOnTop);
+        else if (lightView && m_light.intensity > 0)
+            lightView->addLightSource(dest, m_light);
+        return;
+    }
 
     auto* thingType = getThingType();
     if (m_texture != nullptr || thingType != nullptr) {

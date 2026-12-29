@@ -30,10 +30,16 @@ class GarbageCollection
 public:
     static void poll();
     static void lua();
-    static void texture();
+    static void texture(uint32_t idle);
     static void thingType();
 
+    // Android avisa de que queda poca memoria (desde cualquier hilo)
+    static void requestLowMemory() { m_lowMemory.store(true, std::memory_order_relaxed); }
+
 private:
+    static void lowMemory();
+    static inline std::atomic_bool m_lowMemory{ false };
+
     static bool canCheck(Timer& timer, const uint32_t delay) {
         if (timer.ticksElapsed() < delay)
             return false;

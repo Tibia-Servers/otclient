@@ -24,6 +24,7 @@
 
 #include "gameconfig.h"
 #include "tile.h"
+#include "framework/core/clock.h"
 #include "framework/core/filestream.h"
 #include "framework/core/resourcemanager.h"
 #include "framework/graphics/drawpoolmanager.h"
@@ -33,11 +34,60 @@
 Minimap g_minimap;
 static MinimapTile nulltile;
 
-void MinimapBlock::clean()
+static constexpr uint32_t PACKED_SIZE = MMBLOCK_SIZE * MMBLOCK_SIZE * sizeof(MinimapTile);
+
+MinimapBlock::Tiles& MinimapBlock::getTiles()
 {
-    m_tiles.fill({});
-    m_texture.reset();
-    m_mustUpdate = false;
+    m_lastUse = g_clock.millis();
+    if (!m_tiles) {
+        m_tiles = std::make_unique<Tiles>();
+        if (!m_packed.empty()) {
+            unsigned long len = PACKED_SIZE;
+            if (uncompress(reinterpret_cast<uint8_t*>(m_tiles->data()), &len, m_packed.data(), m_packed.size()) != Z_OK || len != PACKED_SIZE)
+                m_tiles->fill({});
+        }
+    }
+    return *m_tiles;
+}
+
+void MinimapBlock::setPacked(const uint8_t* data, const size_t len)
+{
+    m_packed.assign(data, data + len);
+    m_tiles = nullptr;
+    m_dirty = false;
+}
+
+const std::vector<uint8_t>& MinimapBlock::pack()
+{
+    if (m_dirty || m_packed.empty()) {
+        constexpr int COMPRESS_LEVEL = 3;
+        thread_local static std::vector<uint8_t> buffer(compressBound(PACKED_SIZE));
+        const auto& tiles = getTiles();
+        unsigned long len = buffer.size();
+        if (compress2(buffer.data(), &len, reinterpret_cast<const uint8_t*>(tiles.data()), PACKED_SIZE, COMPRESS_LEVEL) == Z_OK) {
+            m_packed.assign(buffer.data(), buffer.data() + len);
+            m_dirty = false;
+        }
+    }
+    return m_packed;
+}
+
+bool MinimapBlock::release(const ticks_t now, const ticks_t idle)
+{
+    if (m_texture && now - m_lastDraw >= idle) {
+        m_texture = nullptr;
+        m_mustUpdate = true;
+    }
+
+    if (m_tiles && now - m_lastUse >= idle) {
+        const auto lastUse = m_lastUse;
+        pack();
+        m_lastUse = lastUse;
+        if (!m_dirty)
+            m_tiles = nullptr;
+    }
+
+    return !m_texture && !m_tiles;
 }
 
 void MinimapBlock::update()
@@ -45,12 +95,13 @@ void MinimapBlock::update()
     if (!m_mustUpdate)
         return;
 
-    m_image = std::make_shared<Image>(m_size);
+    const auto& image = std::make_shared<Image>(Size(MMBLOCK_SIZE, MMBLOCK_SIZE));
+    const auto& tiles = getTiles();
 
     bool shouldDraw = false;
     for (uint_fast8_t x = 0; x < MMBLOCK_SIZE; ++x) {
         for (uint_fast8_t y = 0; y < MMBLOCK_SIZE; ++y) {
-            const uint8_t c = getTile(x, y).color;
+            const uint8_t c = tiles[getTileIndex(x, y)].color;
 
             Color col = Color::black;
             if (c != UINT8_MAX) {
@@ -58,12 +109,12 @@ void MinimapBlock::update()
                 shouldDraw = true;
             }
 
-            m_image->setPixel(x, y, col);
+            image->setPixel(x, y, col);
         }
     }
 
     if (shouldDraw)
-        m_texture = std::make_shared<Texture>(m_image, true, false);
+        m_texture = std::make_shared<Texture>(image, true, false);
     else
         m_texture.reset();
 
@@ -72,10 +123,15 @@ void MinimapBlock::update()
 
 void MinimapBlock::updateTile(const int x, const int y, const MinimapTile& tile)
 {
-    if (m_tiles[getTileIndex(x, y)].color != tile.color)
+    auto& current = getTile(x, y);
+    if (current == tile)
+        return;
+
+    if (current.color != tile.color)
         m_mustUpdate = true;
 
-    m_tiles[getTileIndex(x, y)] = tile;
+    current = tile;
+    m_dirty = true;
 }
 
 void Minimap::init() {
@@ -86,9 +142,10 @@ void Minimap::terminate() { clean(); }
 
 void Minimap::clean()
 {
-    SpinLock::Guard lock(m_lock);
+    std::scoped_lock lock(m_lock);
     for (uint_fast8_t i = 0; i <= g_gameConfig.getMapMaxZ(); ++i)
         m_tileBlocks[i].clear();
+    m_openBlocks.clear();
 }
 
 void Minimap::draw(const Rect& screenRect, const Position& mapCenter, const float scale, const Color& color)
@@ -117,13 +174,15 @@ void Minimap::draw(const Rect& screenRect, const Position& mapCenter, const floa
 
                 const auto& pos = Position(x, y, mapCenter.z);
 
-                if (!hasBlock(pos))
-                    continue;
-
-                auto& block = getBlock(pos);
-                block.update();
-
-                const auto& tex = block.getTexture();
+                TexturePtr tex;
+                {
+                    std::scoped_lock lock(m_lock);
+                    if (auto* block = findBlock(pos)) {
+                        block->update();
+                        block->justDrawn(g_clock.millis());
+                        tex = block->getTexture();
+                    }
+                }
                 if (tex) {
                     const Rect src(0, 0, MMBLOCK_SIZE, MMBLOCK_SIZE);
                     const Rect dest(Point(xs, ys), src.size() * scale);
@@ -196,6 +255,7 @@ void Minimap::updateTile(const Position& pos, const TilePtr& tile)
     }
 
     if (minimapTile != nulltile) {
+        std::scoped_lock lock(m_lock);
         MinimapBlock& block = getBlock(pos);
         const auto& offsetPos = getBlockOffset(Point(pos.x, pos.y));
         block.updateTile(pos.x - offsetPos.x, pos.y - offsetPos.y, minimapTile);
@@ -203,28 +263,46 @@ void Minimap::updateTile(const Position& pos, const TilePtr& tile)
     }
 }
 
-const MinimapTile& Minimap::getTile(const Position& pos)
+MinimapTile Minimap::getTile(const Position& pos)
 {
-    if (pos.z <= g_gameConfig.getMapMaxZ() && hasBlock(pos)) {
-        MinimapBlock& block = getBlock(pos);
-        const auto& offsetPos = getBlockOffset(Point(pos.x, pos.y));
-        return block.getTile(pos.x - offsetPos.x, pos.y - offsetPos.y);
-    }
-    return nulltile;
+    return threadGetTile(pos).second;
 }
 
-std::pair<MinimapBlock_ptr, MinimapTile> Minimap::threadGetTile(const Position& pos)
+std::pair<bool, MinimapTile> Minimap::threadGetTile(const Position& pos)
 {
-    SpinLock::Guard lock(m_lock);
+    std::scoped_lock lock(m_lock);
 
-    if (pos.z <= g_gameConfig.getMapMaxZ() && hasBlock(pos)) {
-        const auto& block = m_tileBlocks[pos.z][getBlockIndex(pos)];
-        if (block) {
+    if (pos.z <= g_gameConfig.getMapMaxZ()) {
+        if (auto* block = findBlock(pos)) {
             const auto& offsetPos = getBlockOffset(Point(pos.x, pos.y));
-            return std::make_pair(block, block->getTile(pos.x - offsetPos.x, pos.y - offsetPos.y));
+            return { true, block->getTile(pos.x - offsetPos.x, pos.y - offsetPos.y) };
         }
     }
-    return std::make_pair(nullptr, nulltile);
+    return { false, nulltile };
+}
+
+void Minimap::releaseIdle(const ticks_t idle)
+{
+    // Pocos por vez: comprimir uno que ha cambiado cuesta decimas de milisegundo
+    static constexpr size_t MAX_PER_CALL = 96;
+
+    static size_t next = 0;
+    const auto now = g_clock.millis();
+
+    for (size_t i = 0; i < MAX_PER_CALL; ++i) {
+        std::scoped_lock lock(m_lock);
+        if (m_openBlocks.empty())
+            return;
+        if (next >= m_openBlocks.size())
+            next = 0;
+
+        if (m_openBlocks[next]->release(now, idle)) {
+            m_openBlocks[next]->m_listed = false;
+            m_openBlocks[next] = std::move(m_openBlocks.back());
+            m_openBlocks.pop_back();
+        } else if (++next >= m_openBlocks.size())
+            return;
+    }
 }
 
 bool Minimap::loadImage(const std::string& fileName, const Position& topLeft, float colorFactor)
@@ -286,6 +364,7 @@ bool Minimap::loadImage(const std::string& fileName, const Position& topLeft, fl
                     continue;
 
                 Position pos(topLeft.x + x, topLeft.y + y, topLeft.z);
+                std::scoped_lock lock(m_lock);
                 MinimapBlock& block = getBlock(pos);
                 const auto& offsetPos = getBlockOffset(Point(pos.x, pos.y));
                 MinimapTile& tile = block.getTile(pos.x - offsetPos.x, pos.y - offsetPos.y);
@@ -293,6 +372,7 @@ bool Minimap::loadImage(const std::string& fileName, const Position& topLeft, fl
                     tile.color = c;
                     tile.flags = flags;
                     block.mustUpdate();
+                    block.setDirty();
                 }
             }
         }
@@ -351,7 +431,6 @@ bool Minimap::loadOtmm(const std::string& fileName)
             if (!pos.isValid() || pos.z >= g_gameConfig.getMapMaxZ() + 1)
                 break;
 
-            MinimapBlock& block = getBlock(pos);
             const uint16_t len = fin->getU16();
             fin->read(compressBuffer.data(), len);
 
@@ -361,7 +440,12 @@ bool Minimap::loadOtmm(const std::string& fileName)
             if (ret != Z_OK || destLen != blockSize)
                 break;
 
-            memcpy(&block.getTiles(), decompressBuffer.data(), blockSize);
+            std::scoped_lock lock(m_lock);
+            auto& blockPtr = m_tileBlocks[pos.z][getBlockIndex(pos)];
+            if (!blockPtr)
+                blockPtr = std::make_shared<MinimapBlock>();
+            auto& block = *blockPtr;
+            block.setPacked(compressBuffer.data(), len);
             block.mustUpdate();
             block.justSaw();
         }
@@ -398,10 +482,6 @@ void Minimap::saveOtmm(const std::string& fileName)
         fin->addU16(start);
         fin->seek(start);
 
-        constexpr uint32_t blockSize = MMBLOCK_SIZE * MMBLOCK_SIZE * sizeof(MinimapTile);
-        constexpr uint32_t COMPRESS_LEVEL = 3;
-        std::vector<uint8_t> compressBuffer(compressBound(blockSize));
-
         for (uint_fast8_t z = 0; z <= g_gameConfig.getMapMaxZ(); ++z) {
             for (const auto& [index, block] : m_tileBlocks[z]) {
                 if (!block->wasSeen())
@@ -412,10 +492,10 @@ void Minimap::saveOtmm(const std::string& fileName)
                 fin->addU16(pos.y);
                 fin->addU8(pos.z);
 
-                unsigned long len = blockSize;
-                compress2(compressBuffer.data(), &len, (uint8_t*)&block->getTiles(), blockSize, COMPRESS_LEVEL);
-                fin->addU16(len);
-                fin->write(compressBuffer.data(), len);
+                std::scoped_lock lock(m_lock);
+                const auto& packed = block->pack(); // lo que no ha cambiado ya esta comprimido
+                fin->addU16(packed.size());
+                fin->write(packed.data(), packed.size());
             }
         }
 
@@ -431,4 +511,4 @@ void Minimap::saveOtmm(const std::string& fileName)
     } catch (const stdext::exception& e) {
         g_logger.error("Failed to save OTMM minimap: {}", e.what());
     }
-}
+}

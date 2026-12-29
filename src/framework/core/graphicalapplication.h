@@ -33,6 +33,7 @@ class ApplicationDrawEvents
 {
 protected:
     virtual void preLoad() = 0;
+    virtual void keepLoaded() {} // while minimized: sprites around the player stay in memory
     virtual void draw(DrawPoolType type) = 0;
 
     virtual bool canDraw(DrawPoolType type) const = 0;

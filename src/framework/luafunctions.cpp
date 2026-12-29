@@ -20,6 +20,7 @@
  * THE SOFTWARE.
  */
 #include "graphics/paintershaderprogram.h"
+#include <framework/graphics/screencapture.h>
 #include <framework/core/application.h>
 #include <framework/core/config.h>
 #include <framework/core/configmanager.h>
@@ -395,6 +396,19 @@ void Application::registerLuaFunctions()
     g_lua.bindSingletonFunction("g_app", "setStaticTextScale", &GraphicalApplication::setStaticTextScale, &g_app);
     g_lua.bindSingletonFunction("g_app", "doScreenshot", &GraphicalApplication::doScreenshot, &g_app);
     g_lua.bindSingletonFunction("g_app", "doMapScreenshot", &GraphicalApplication::doMapScreenshot, &g_app);
+
+    // ScreenCapture
+    g_lua.registerSingletonClass("g_capture");
+    g_lua.bindSingletonFunction("g_capture", "screenshot", &ScreenCapture::screenshot, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "setArea", &ScreenCapture::setArea, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "setHistory", &ScreenCapture::setHistory, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "startVideo", &ScreenCapture::startVideo, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "stopVideo", &ScreenCapture::stopVideo, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "getVideoState", &ScreenCapture::getVideoState, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "getVideos", &ScreenCapture::getVideos, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "openVideo", &ScreenCapture::openVideo, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "showVideo", &ScreenCapture::showVideo, &g_screenCapture);
+    g_lua.bindSingletonFunction("g_capture", "copyVideo", &ScreenCapture::copyVideo, &g_screenCapture);
 
     // PlatformWindow
     g_lua.registerSingletonClass("g_window");

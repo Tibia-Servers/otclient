@@ -32,6 +32,7 @@
 #include "framework/graphics/graphics.h"
 #include "framework/graphics/image.h"
 #include "framework/graphics/particlemanager.h"
+#include "framework/graphics/screencapture.h"
 #include "framework/graphics/texturemanager.h"
 #include "framework/input/mouse.h"
 #include "framework/ui/uimanager.h"
@@ -205,10 +206,16 @@ void GraphicalApplication::run()
         BS::multi_future<void> tasks;
 
         g_luaThreadId = g_eventThreadId = stdext::getThreadId();
+        Timer keepTimer;
         while (!m_stopping) {
             poll();
 
             if (!g_window.isVisible()) {
+                if (keepTimer.ticksElapsed() >= 1000) {
+                    keepTimer.restart();
+                    if (g_game.isOnline())
+                        m_drawEvents->keepLoaded();
+                }
                 stdext::millisleep(10);
                 continue;
             }
@@ -272,6 +279,9 @@ void GraphicalApplication::run()
             g_drawPool.draw();
         }
 
+        // the finished frame only exists until the buffers are swapped
+        g_screenCapture.onFrame();
+
         // update screen pixels
         {
             AutoStat s(STATS_RENDER, "SwapBuffers");
@@ -284,6 +294,7 @@ void GraphicalApplication::run()
             });
         }
     }
+    g_screenCapture.terminate();
 #endif
     mapThread.wait();
 
@@ -375,28 +386,7 @@ void GraphicalApplication::setLoadingAsyncTexture(bool v) {
 
 void GraphicalApplication::doScreenshot(std::string file)
 {
-    if (file.empty()) {
-        file = "screenshot.png";
-    }
-
-    g_mainDispatcher.addEvent([file] {
-        auto resolution = g_graphics.getViewportSize();
-        const int width = resolution.width();
-        const int height = resolution.height();
-        auto pixels = std::make_shared<std::vector<uint8_t>>(width * height * 4 * sizeof(GLubyte), 0);
-        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels->data());
-
-        g_asyncDispatcher->detach_task([resolution, pixels, file] {
-            try {
-                Image image(resolution, 4, pixels->data());
-                image.flipVertically();
-                image.setOpacity(255);
-                image.savePNG(file);
-            } catch (stdext::exception& e) {
-                g_logger.error(std::string("Can't do screenshot: ") + e.what());
-            }
-        });
-    });
+    g_screenCapture.screenshot(file, false, false);
 }
 
 void GraphicalApplication::doMapScreenshot(std::string fileName)

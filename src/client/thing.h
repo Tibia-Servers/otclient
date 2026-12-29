@@ -215,7 +215,12 @@ public:
     bool canAnimate() { return m_animate; }
     void setAnimate(bool aniamte) { m_animate = aniamte; }
 
+    // marks its sprites as used, loading them in the background when missing (client minimized)
+    virtual void keepLoaded() const { keepLoaded(getThingType()); }
+
 protected:
+    static void keepLoaded(ThingType* type);
+
     virtual ThingType* getThingType() const = 0;
 
     void setAttachedEffectDirection(const Otc::Direction dir) const;

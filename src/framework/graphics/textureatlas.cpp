@@ -32,6 +32,10 @@ static constexpr uint8_t SMOOTH_PADDING = 2;
 // Limit texture size based on atlas size (Default: 35%)
 static constexpr float MAX_ATLAS_TEXTURE_COVERAGE = 0.35f;
 
+// Layers are never released: when they are full, the texture is drawn on its own
+static constexpr size_t MAX_LAYERS_MAP = 4; // 256 MB with 4096x4096
+static constexpr size_t MAX_LAYERS_FOREGROUND = 8; // 128 MB with 2048x2048
+
 // Minimum texture size (including padding) to be cached in the atlas
 // With SMOOTH_PADDING = 2 this results in 8 (4 + 2*2)
 static constexpr int MIN_PADDED_ATLAS_TEXTURE_SIZE = 4 + SMOOTH_PADDING * 2;
@@ -44,13 +48,21 @@ TextureAtlas::TextureAtlas(Fw::TextureAtlasType type, int size, bool smoothSuppo
         createNewLayer(true);
 }
 
-void TextureAtlas::removeTexture(uint32_t id, bool smooth) {
+// Only call it from the thread that draws: addTexture() and flush() use the same containers.
+void TextureAtlas::removeTexture(uint32_t id) {
     auto it = m_texturesCached.find(id);
     if (it == m_texturesCached.end()) {
         return;
     }
 
     it->second->enabled = false;
+    it->second->textureID = 0; // no owner
+
+    // The area goes back to the group it was taken from, whatever filter the texture uses now.
+    const bool smooth = it->second->smooth;
+
+    // Not painted yet: flush() must not enable an area that no longer has an owner.
+    std::erase(m_filterGroups[smooth].layers[it->second->layer].textures, it->second.get());
 
     auto sizeKey = std::make_pair(it->second->width, it->second->height);
     m_filterGroups[smooth].inactiveTextures.try_emplace(sizeKey, std::vector<std::unique_ptr<AtlasRegion>>())
@@ -88,10 +100,13 @@ void TextureAtlas::addTexture(const TexturePtr& texture) {
         return;
 
     const auto textureId = texture->getId();
+    const bool smooth = texture->isSmooth(); // may change from the UI thread meanwhile
+
+    removeTexture(textureId); // never two areas for the same id
     const auto textureWidth = texture->getWidth();
     const auto textureHeight = texture->getHeight();
 
-    auto& filterGroup = m_filterGroups[texture->isSmooth()];
+    auto& filterGroup = m_filterGroups[smooth];
 
     const auto sizeKey = std::make_pair(textureWidth, textureHeight);
     if (auto it = filterGroup.inactiveTextures.find(sizeKey);
@@ -107,22 +122,25 @@ void TextureAtlas::addTexture(const TexturePtr& texture) {
 
             filterGroup.layers[regionInfo->layer].textures.emplace_back(regionInfo.get());
             m_texturesCached.emplace(textureId, std::move(regionInfo));
-            return;
+            return; // enabled by flush() once painted
         }
     }
 
-    const int padding = texture->isSmooth() ? SMOOTH_PADDING : 0;
+    const int padding = smooth ? SMOOTH_PADDING : 0;
     const int paddedWidth = textureWidth + padding * 2;
     const int paddedHeight = textureHeight + padding * 2;
 
-    auto bestRegion = findBestRegion(paddedWidth, paddedHeight, texture->isSmooth());
+    auto bestRegion = findBestRegion(paddedWidth, paddedHeight, smooth);
     if (!bestRegion) {
-        createNewLayer(texture->isSmooth());
+        if (filterGroup.layers.size() >= (m_type == Fw::TextureAtlasType::MAP ? MAX_LAYERS_MAP : MAX_LAYERS_FOREGROUND))
+            return;
+
+        createNewLayer(smooth);
         return addTexture(texture);
     }
 
     FreeRegion region = *bestRegion;
-    splitRegion(region, paddedWidth, paddedHeight, texture->isSmooth());
+    splitRegion(region, paddedWidth, paddedHeight, smooth);
 
     auto regionInfo = std::make_unique<AtlasRegion>(
         textureId,
@@ -132,7 +150,8 @@ void TextureAtlas::addTexture(const TexturePtr& texture) {
         static_cast<int16_t>(textureWidth),
         static_cast<int16_t>(textureHeight),
         texture->getTransformMatrixId(),
-        m_filterGroups[texture->isSmooth()].layers[region.layer].framebuffer->getTexture().get()
+        filterGroup.layers[region.layer].framebuffer->getTexture().get(),
+        smooth
     );
 
     texture->m_atlas[m_type] = regionInfo.get();

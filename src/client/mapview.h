@@ -39,6 +39,7 @@ public:
     void drawForeground(const Rect& rect);
     void drawCreatureInformation();
     void preLoad();
+    void keepLoaded() const;
 
     // floor visibility related
     uint8_t getLockedFirstVisibleFloor() const { return m_lockedFirstVisibleFloor; }

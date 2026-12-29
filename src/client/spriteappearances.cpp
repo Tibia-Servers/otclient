@@ -108,21 +108,43 @@ int SpriteSheet::getSpritesPerSheet() const
     return getColumns() * spritesPerColumn;
 }
 
-bool SpriteAppearances::loadSpriteSheet(const SpriteSheetPtr& sheet) const
-{
-    if (sheet->m_loadingState.load(std::memory_order_acquire) == SpriteLoadState::LOADING)
-        return false;
+// Hojas descomprimidas que se guardan a la vez
+#if defined(ANDROID) && !defined(__LP64__)
+static constexpr size_t MAX_LOADED_SHEETS = 40; // 23 MB
+#else
+static constexpr size_t MAX_LOADED_SHEETS = 160; // 90 MB
+#endif
 
-    if (sheet->data)
-        return true;
+void SpriteAppearances::releaseSheets(const size_t keep)
+{
+    std::scoped_lock l(m_dataMutex);
+    while (m_loadedSheets.size() > keep) {
+        const auto it = std::ranges::min_element(m_loadedSheets, {}, [](const SpriteSheetPtr& s) { return s->lastUse; });
+        (*it)->data = nullptr; // quien la este copiando conserva la suya hasta acabar
+        *it = std::move(m_loadedSheets.back());
+        m_loadedSheets.pop_back();
+    }
+}
+
+std::shared_ptr<uint8_t[]> SpriteAppearances::getSheetData(const SpriteSheetPtr& sheet)
+{
+    {
+        std::scoped_lock l(m_dataMutex);
+        if (sheet->data) {
+            sheet->lastUse = ++m_useCounter;
+            return sheet->data;
+        }
+    }
 
     if (sheet->m_loadingState.exchange(SpriteLoadState::LOADING, std::memory_order_acq_rel) == SpriteLoadState::LOADING)
-        return false;
+        return nullptr;
 
     try {
         const auto& path = fmt::format("{}{}", g_spriteAppearances.getPath(), sheet->file);
-        if (!g_resources.fileExists(path))
-            return false;
+        if (!g_resources.fileExists(path)) {
+            sheet->m_loadingState.store(SpriteLoadState::NONE, std::memory_order_release);
+            return nullptr;
+        }
 
         const auto& fin = g_resources.openFile(path);
         fin->cache(true);
@@ -222,20 +244,30 @@ bool SpriteAppearances::loadSpriteSheet(const SpriteSheetPtr& sheet) const
             std::memcpy(bottom, tempLine, SPRITE_SHEET_WIDTH_BYTES);
         }
 
-        sheet->data = std::make_unique<uint8_t[]>(BYTES_IN_SPRITE_SHEET);
-        std::memcpy(sheet->data.get(), bufferStart, BYTES_IN_SPRITE_SHEET);
+        std::shared_ptr<uint8_t[]> data(new uint8_t[BYTES_IN_SPRITE_SHEET]);
+        std::memcpy(data.get(), bufferStart, BYTES_IN_SPRITE_SHEET);
+
+        {
+            std::scoped_lock l(m_dataMutex);
+            if (!sheet->data)
+                m_loadedSheets.emplace_back(sheet);
+            sheet->data = data;
+            sheet->lastUse = ++m_useCounter;
+        }
 
         sheet->m_loadingState.store(SpriteLoadState::LOADED, std::memory_order_release);
-        return true;
+        releaseSheets(MAX_LOADED_SHEETS);
+        return data;
     } catch (const std::exception& e) {
         sheet->m_loadingState.store(SpriteLoadState::NONE, std::memory_order_release);
         g_logger.error("Failed to load single sprite sheet '{}': {}", sheet->file, e.what());
-        return false;
+        return nullptr;
     }
 }
 
 void SpriteAppearances::unload()
 {
+    releaseSheets(0);
     m_spritesCount = 0;
     m_sheets.clear();
 }
@@ -267,8 +299,14 @@ SpriteSheetPtr SpriteAppearances::getSheetBySpriteId(const int id, bool& isLoadi
 ImagePtr SpriteAppearances::getSpriteImage(const int id, bool& isLoading)
 {
     try {
-        const auto& sheet = getSheetBySpriteId(id, isLoading, true);
+        const auto& sheet = getSheetBySpriteId(id, isLoading, false);
         if (!sheet) {
+            return nullptr;
+        }
+
+        const auto& sheetData = getSheetData(sheet);
+        if (!sheetData) {
+            isLoading = sheet->m_loadingState != SpriteLoadState::NONE; // otro hilo la esta leyendo (o acaba de hacerlo)
             return nullptr;
         }
 
@@ -291,7 +329,7 @@ ImagePtr SpriteAppearances::getSpriteImage(const int id, bool& isLoading)
         const int spriteWidthBytes = size.width() * 4;
 
         for (int height = size.height() * spriteRow, offset = 0; height < size.height() + (spriteRow * size.height()); height++, offset++) {
-            std::memcpy(&pixelData[offset * spriteWidthBytes], &sheet->data[(height * SPRITE_SHEET_WIDTH_BYTES) + (spriteColumn * spriteWidthBytes)], spriteWidthBytes);
+            std::memcpy(&pixelData[offset * spriteWidthBytes], &sheetData[(height * SPRITE_SHEET_WIDTH_BYTES) + (spriteColumn * spriteWidthBytes)], spriteWidthBytes);
         }
 
         if (!image->hasTransparentPixel()) {
@@ -323,13 +361,13 @@ void SpriteAppearances::saveSpriteToFile(const int id, const std::string& file)
 void SpriteAppearances::saveSheetToFileBySprite(const int id, const std::string& file)
 {
     if (const auto& sheet = getSheetBySpriteId(id)) {
-        Image image({ SpriteSheet::SIZE }, 4, sheet->data.get());
+        Image image({ SpriteSheet::SIZE }, 4, getSheetData(sheet).get());
         image.savePNG(file);
     }
 }
 
 void SpriteAppearances::saveSheetToFile(const SpriteSheetPtr& sheet, const std::string& file)
 {
-    Image image({ SpriteSheet::SIZE }, 4, sheet->data.get());
+    Image image({ SpriteSheet::SIZE }, 4, getSheetData(sheet).get());
     image.savePNG(file);
-}
+}

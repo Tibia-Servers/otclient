@@ -91,6 +91,12 @@ void Client::preLoad() {
     }
 }
 
+void Client::keepLoaded() {
+    preLoad();
+    if (m_mapWidget)
+        m_mapWidget->getMapView()->keepLoaded();
+}
+
 void Client::draw(const DrawPoolType type)
 {
     if (type == DrawPoolType::FOREGROUND) {

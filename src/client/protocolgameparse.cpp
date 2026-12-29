@@ -4369,7 +4369,7 @@ ItemPtr ProtocolGame::getItem(const InputMessagePtr& msg, int id)
                     msg->getU32(); // loot category flags
                     break;
                 case 2: // Content Counter
-                    msg->getU32(); // ammo total
+                    item->setAmmoTotal(msg->getU32()); // ammo total
                     break;
                 case 3: // Manager Unknown
                     msg->getU32(); // loot flags
@@ -4397,7 +4397,7 @@ ItemPtr ProtocolGame::getItem(const InputMessagePtr& msg, int id)
                     break;
                 case 11: // Quiver Loot
                     msg->getU32(); // loot flags
-                    msg->getU32(); // ammo total
+                    item->setAmmoTotal(msg->getU32()); // ammo total
                     if (g_game.getClientVersion() >= 1332) {
                         msg->getU32(); // obtain flags
                     }
@@ -4416,7 +4416,7 @@ ItemPtr ProtocolGame::getItem(const InputMessagePtr& msg, int id)
             if (g_game.getFeature(Otc::GameThingQuiver)) {
                 const uint8_t hasQuiverAmmoCount = msg->getU8();
                 if (hasQuiverAmmoCount) {
-                    msg->getU32(); // ammo total
+                    item->setAmmoTotal(msg->getU32()); // ammo total
                 }
             }
         }
@@ -4424,27 +4424,46 @@ ItemPtr ProtocolGame::getItem(const InputMessagePtr& msg, int id)
 
     if (g_game.getFeature(Otc::GameThingPodium)) {
         if (item->isPodium()) {
+            // TibiaRL2 20-dic-2026: antes se leia y se tiraba; ahora se guarda para dibujar la figura del podio
+            Outfit outfit;
             const uint16_t looktype = msg->getU16();
             if (looktype != 0) {
-                msg->getU8(); // lookHead
-                msg->getU8(); // lookBody
-                msg->getU8(); // lookLegs
-                msg->getU8(); // lookFeet
-                msg->getU8(); // lookAddons
+                outfit.setCategory(ThingCategoryCreature);
+                outfit.setId(looktype);
+                outfit.setHead(msg->getU8());
+                outfit.setBody(msg->getU8());
+                outfit.setLegs(msg->getU8());
+                outfit.setFeet(msg->getU8());
+                outfit.setAddons(msg->getU8());
             } else if (g_game.getFeature(Otc::GameThingPodiumItemType)) {
-                msg->getU16(); // LookTypeEx
+                const uint16_t lookTypeEx = msg->getU16();
+                if (lookTypeEx != 0) {
+                    outfit.setCategory(ThingCategoryItem);
+                    outfit.setAuxId(lookTypeEx);
+                }
             }
 
             const uint16_t lookmount = msg->getU16();
             if (lookmount != 0) {
-                msg->getU8(); // lookHead
-                msg->getU8(); // lookBody
-                msg->getU8(); // lookLegs
-                msg->getU8(); // lookFeet
+                const uint8_t mHead = msg->getU8();
+                const uint8_t mBody = msg->getU8();
+                const uint8_t mLegs = msg->getU8();
+                const uint8_t mFeet = msg->getU8();
+                if (looktype != 0) {
+                    outfit.setMount(lookmount);
+                } else if (outfit.isInvalid()) { // solo montura: se dibuja la montura sola
+                    outfit.setCategory(ThingCategoryCreature);
+                    outfit.setId(lookmount);
+                    outfit.setHead(mHead);
+                    outfit.setBody(mBody);
+                    outfit.setLegs(mLegs);
+                    outfit.setFeet(mFeet);
+                }
             }
 
-            msg->getU8(); // direction
-            msg->getU8(); // visible (bool)
+            const uint8_t direction = msg->getU8();
+            const bool visible = msg->getU8() != 0;
+            item->setPodium(outfit, direction, visible);
         }
     }
 

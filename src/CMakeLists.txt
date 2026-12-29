@@ -482,6 +482,7 @@ if (TOGGLE_FRAMEWORK_GRAPHICS)
           framework/graphics/particlemanager.cpp
           framework/graphics/particlesystem.cpp
           framework/graphics/particletype.cpp
+          framework/graphics/screencapture.cpp
           framework/graphics/shader.cpp
           framework/graphics/shaderprogram.cpp
           framework/graphics/texture.cpp
@@ -543,7 +544,14 @@ if(NOT WASM)
 endif()
 
 if(WIN32)
-  set(SOURCE_FILES ${SOURCE_FILES} framework/platform/win32window.cpp)
+  set(SOURCE_FILES ${SOURCE_FILES}
+          framework/platform/win32window.cpp
+          framework/platform/win32videowriter.cpp
+  )
+  set_source_files_properties(framework/platform/win32videowriter.cpp PROPERTIES
+          SKIP_UNITY_BUILD_INCLUSION ON
+          SKIP_PRECOMPILE_HEADERS ON
+  )
 elseif(APPLE AND NOT ANDROID AND NOT WASM)
   set(SOURCE_FILES ${SOURCE_FILES}
           framework/platform/cocoawindow.mm
@@ -953,14 +961,8 @@ elseif(WASM)
           # Chrome 149+ refuses to accept as a source for WebGL uploads
           # ("ArrayBuffer value must not be resizable"). Use a fixed heap.
           -sALLOW_MEMORY_GROWTH=0
-          -sINITIAL_MEMORY=1073741824
-          --preload-file=../otclientrc.lua@otclientrc.lua
-          --preload-file=../init.lua@init.lua
-          --preload-file=../data@data
-          --preload-file=../mods@mods
-          --preload-file=../modules@modules
+          -sINITIAL_MEMORY=1610612736
           --shell-file=../browser/shell.html
-          --use-preload-cache
   )
 
   if(WASM_USE_WASM_EXCEPTIONS)

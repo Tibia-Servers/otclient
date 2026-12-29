@@ -34,6 +34,7 @@ public:
     static void registerLuaFunctions();
 
     void preLoad() override;
+    void keepLoaded() override;
     void draw(DrawPoolType type) override;
 
     bool canDraw(DrawPoolType type) const override;

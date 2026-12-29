@@ -29,6 +29,7 @@
 #include "thingtype.h"
 #include "thingtypemanager.h"
 #include "tile.h"
+#include "creature.h"
 #include "framework/core/clock.h"
 #include "framework/graphics/drawpoolmanager.h"
 #include "framework/graphics/painter.h"
@@ -55,12 +56,33 @@ void Item::draw(const Point& dest, const bool drawThings, LightView* lightView)
     // determine animation phase
     const int animationPhase = calculateAnimationPhase();
 
-    internalDraw(animationPhase, dest, m_color, drawThings, false, lightView);
+    if (m_podiumPlatform) {
+        internalDraw(animationPhase, dest, m_color, drawThings, false, lightView);
 
-    if (isMarked())
-        internalDraw(animationPhase, dest, getMarkedColor(), drawThings, true);
-    else if (isHighlighted())
-        internalDraw(animationPhase, dest, getHighlightColor(), drawThings, true);
+        if (isMarked())
+            internalDraw(animationPhase, dest, getMarkedColor(), drawThings, true);
+        else if (isHighlighted())
+            internalDraw(animationPhase, dest, getHighlightColor(), drawThings, true);
+    }
+
+    // TibiaRL2: la figura va encima del podio, subida lo que sube el podio (igual que una criatura sobre el)
+    if (m_podiumFigure && drawThings)
+        m_podiumFigure->draw(dest - getElevation() * g_drawPool.getScaleFactor(), true, lightView);
+}
+
+void Item::setPodium(const Outfit& outfit, const uint8_t direction, const bool platformVisible)
+{
+    m_podiumPlatform = platformVisible;
+    const bool asItem = outfit.isItem();
+    const uint16_t id = asItem ? outfit.getAuxId() : outfit.getId();
+    if (outfit.isInvalid() || id == 0 || !g_things.isValidDatId(id, asItem ? ThingCategoryItem : ThingCategoryCreature)) {
+        m_podiumFigure = nullptr;
+        return;
+    }
+    if (!m_podiumFigure)
+        m_podiumFigure = std::make_shared<Creature>();
+    m_podiumFigure->setOutfit(outfit, false);
+    m_podiumFigure->setDirection(direction <= Otc::West ? static_cast<Otc::Direction>(direction) : Otc::South);
 }
 
 void Item::internalDraw(const int animationPhase, const Point& dest, const Color& color, const bool drawThings, const bool replaceColorShader, LightView* lightView)

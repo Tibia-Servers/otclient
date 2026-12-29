@@ -50,33 +50,43 @@ struct MinimapTile
     bool operator!=(const MinimapTile& other) const { return !(*this == other); }
 };
 
+#pragma pack(pop)
+
+// Nemesisot 24-dic: las casillas (12 KB por bloque, mas de 10000 bloques) se guardan comprimidas y solo se abren las que se
+// usan. Todo se toca con Minimap::m_lock puesto.
 class MinimapBlock
 {
 public:
-    void clean();
+    using Tiles = std::array<MinimapTile, MMBLOCK_SIZE* MMBLOCK_SIZE>;
+
     void update();
     void updateTile(int x, int y, const MinimapTile& tile);
-    MinimapTile& getTile(const int x, const int y) { return m_tiles[getTileIndex(x, y)]; }
-    void resetTile(const int x, const int y) { m_tiles[getTileIndex(x, y)] = MinimapTile(); }
+    MinimapTile& getTile(const int x, const int y) { return getTiles()[getTileIndex(x, y)]; }
     uint32_t getTileIndex(const int x, const int y) { return ((y % MMBLOCK_SIZE) * MMBLOCK_SIZE) + (x % MMBLOCK_SIZE); }
     const TexturePtr& getTexture() { return m_texture; }
-    std::array<MinimapTile, MMBLOCK_SIZE* MMBLOCK_SIZE>& getTiles() { return m_tiles; }
+    Tiles& getTiles();
+    void setPacked(const uint8_t* data, size_t len);
+    const std::vector<uint8_t>& pack();
+    bool release(ticks_t now, ticks_t idle); // true si ya no tiene nada abierto
     void mustUpdate() { m_mustUpdate = true; }
+    void setDirty() { m_dirty = true; }
+    void justDrawn(const ticks_t now) { m_lastDraw = now; }
     void justSaw() { m_wasSeen = true; }
     bool wasSeen() const { return m_wasSeen; }
 private:
     TexturePtr m_texture;
-    ImagePtr m_image;
-
-    Size m_size{ MMBLOCK_SIZE, MMBLOCK_SIZE };
-
-    std::array<MinimapTile, MMBLOCK_SIZE* MMBLOCK_SIZE> m_tiles;
+    std::unique_ptr<Tiles> m_tiles;
+    std::vector<uint8_t> m_packed;
+    ticks_t m_lastUse{ 0 };
+    ticks_t m_lastDraw{ 0 };
 
     bool m_mustUpdate{ true };
     bool m_wasSeen{ false };
-};
+    bool m_dirty{ false };
+    bool m_listed{ false };
 
-#pragma pack(pop)
+    friend class Minimap;
+};
 
 using MinimapBlock_ptr = std::shared_ptr<MinimapBlock>;
 
@@ -94,8 +104,9 @@ public:
     Rect getTileRect(const Position& pos, const Rect& screenRect, const Position& mapCenter, float scale);
 
     void updateTile(const Position& pos, const TilePtr& tile);
-    const MinimapTile& getTile(const Position& pos);
-    std::pair<MinimapBlock_ptr, MinimapTile> threadGetTile(const Position& pos);
+    MinimapTile getTile(const Position& pos);
+    void releaseIdle(ticks_t idle);
+    std::pair<bool, MinimapTile> threadGetTile(const Position& pos);
 
     bool loadImage(const std::string& fileName, const Position& topLeft, float colorFactor);
     void saveImage(const std::string& fileName, const Rect& mapRect);
@@ -104,14 +115,30 @@ public:
 
 private:
     Rect calcMapRect(const Rect& screenRect, const Position& mapCenter, float scale) const;
-    bool hasBlock(const Position& pos) { return m_tileBlocks[pos.z].contains(getBlockIndex(pos)); }
+    // con m_lock puesto
+    MinimapBlock* findBlock(const Position& pos)
+    {
+        if (pos.z >= m_tileBlocks.size())
+            return nullptr;
+        const auto it = m_tileBlocks[pos.z].find(getBlockIndex(pos));
+        if (it == m_tileBlocks[pos.z].end())
+            return nullptr;
+        return listBlock(it->second);
+    }
     MinimapBlock& getBlock(const Position& pos)
     {
-        SpinLock::Guard lock(m_lock);
         auto& ptr = m_tileBlocks[pos.z][getBlockIndex(pos)];
         if (!ptr)
             ptr = std::make_shared<MinimapBlock>();
-        return *ptr;
+        return *listBlock(ptr);
+    }
+    MinimapBlock* listBlock(const MinimapBlock_ptr& block)
+    {
+        if (!block->m_listed) {
+            block->m_listed = true;
+            m_openBlocks.emplace_back(block);
+        }
+        return block.get();
     }
     Point getBlockOffset(const Point& pos)
     {
@@ -129,7 +156,8 @@ private:
     }
     uint32_t getBlockIndex(const Position& pos) { return ((pos.y / MMBLOCK_SIZE) * (65536 / MMBLOCK_SIZE)) + (pos.x / MMBLOCK_SIZE); }
     std::vector<std::unordered_map<uint32_t, MinimapBlock_ptr>> m_tileBlocks;
-    SpinLock m_lock;
+    std::vector<MinimapBlock_ptr> m_openBlocks; // con casillas o textura en memoria
+    std::mutex m_lock;
 };
 
 extern Minimap g_minimap;

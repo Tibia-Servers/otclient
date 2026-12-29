@@ -58,9 +58,11 @@ void UIItem::drawSelf(const DrawPoolType drawPane)
         const auto itemCountFont = g_gameConfig.getItemCountFont();
         const auto& countFont = itemCountFont ? itemCountFont : m_font;
 
+        const int ammoTotal = static_cast<int>(std::min<uint32_t>(m_item->getAmmoTotal(), 999999));
         const int displayCount = m_displayCount > 0 ? m_displayCount
+                               : ammoTotal > 0 ? ammoTotal // TibiaRL2: flechas dentro del quiver equipado
                                : (m_item->isStackable() ? m_item->getCount() : 0);
-        const bool shouldDrawCount = m_displayCount > 0 ? (displayCount >= 1) : (displayCount > 1);
+        const bool shouldDrawCount = (m_displayCount > 0 || ammoTotal > 0) ? (displayCount >= 1) : (displayCount > 1);
         if (countFont && m_alwaysShowCount && shouldDrawCount) {
             static constexpr Color STACK_COLOR(191, 191, 191);
             std::string countText;

@@ -21,6 +21,7 @@
  */
 
 #include "creature.h"
+#include <framework/graphics/screencapture.h>
 
 #include "animator.h"
 #include "attachedeffect.h"
@@ -151,10 +152,16 @@ void Creature::draw(const Rect& destRect, const uint8_t size, const bool center)
     const int tileCount = 2;
     const int fbSize = tileCount * baseSprite;
 
-    g_drawPool.bindFrameBuffer(fbSize); {
+    // alas y auras por capas: son mas anchas que el recuadro, asi que se pinta con margen y se deja sobresalir.
+    // En iconos pequenos (battle list) se sigue recortando para no tapar el texto.
+    const int outWidth = size > 0 ? size : destRect.width();
+    const int margin = outWidth >= 60 && hasLayeredEffects() ? 48 : 0;
+
+    g_drawPool.bindFrameBuffer(fbSize + margin * 2); {
         Point p = center
             ? Point((fbSize - nativeSize) / 2 + (nativeSize - baseSprite)) + getDisplacement()
             : Point(fbSize - baseSprite) + getDisplacement();
+        p += margin;
 
         internalDraw(p);
         if (isMarked())           internalDraw(p, getMarkedColor());
@@ -163,6 +170,10 @@ void Creature::draw(const Rect& destRect, const uint8_t size, const bool center)
 
     Rect out = destRect;
     if (size > 0) out = Rect(destRect.topLeft(), Size(size, size));
+    if (margin > 0) {
+        const int mx = out.width() * margin / fbSize, my = out.height() * margin / fbSize;
+        out = Rect(out.x() - mx, out.y() - my, out.width() + mx * 2, out.height() + my * 2);
+    }
     g_drawPool.releaseFrameBuffer(out);
 }
 
@@ -388,6 +399,19 @@ void Creature::internalDraw(Point dest, const Color& color)
         const auto minHeight = m_bounce.minHeight * g_drawPool.getScaleFactor();
         const auto height = m_bounce.height * g_drawPool.getScaleFactor();
         dest -= minHeight + (height - std::abs(height - static_cast<int>(m_bounce.timer.ticksElapsed() / (m_bounce.speed / 100.f)) % static_cast<int>(height * 2)));
+    }
+
+    // alas y auras por capas: miran hacia donde mira el personaje y suben con el si va montado
+    bool drawsLayers = false;
+    if (hasAttachedEffects()) {
+        const auto& mountType = m_outfit.isCreature() ? getMountThingType() : nullptr;
+        const auto& mountDisplacement = mountType ? mountType->getDisplacement() - getDisplacement() : Point();
+        for (const auto& effect : getAttachedEffects()) {
+            if (!effect->hasLayers()) continue;
+            // invisible, oculto o convertido en objeto: no se dibujan, que delatarian al jugador
+            effect->setOwnerState(static_cast<Otc::Direction>(m_numPatternX), m_outfit.isCreature() && !isHided(), mountType != nullptr, mountDisplacement);
+            drawsLayers = true;
+        }
     }
 
     const bool replaceColorShader = color != Color::white;
@@ -871,6 +895,9 @@ void Creature::setHealthPercent(const uint8_t healthPercent)
 
     if (m_healthPercent == healthPercent) return;
 
+    if (isLocalPlayer())
+        g_screenCapture.setPlayerDead(healthPercent == 0);
+
     if (healthPercent > 92)
         m_informationColor = COLOR1;
     else if (healthPercent > 60)
@@ -1208,6 +1235,11 @@ const Light& Creature::getLight() const
 
 ThingType* Creature::getThingType() const {
     return g_things.getRawThingType(m_outfit.isCreature() ? m_outfit.getId() : m_outfit.getAuxId(), m_outfit.getCategory());
+}
+
+void Creature::keepLoaded() const {
+    Thing::keepLoaded(getThingType());
+    Thing::keepLoaded(getMountThingType());
 }
 
 ThingType* Creature::getMountThingType() const {

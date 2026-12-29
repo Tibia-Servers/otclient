@@ -121,6 +121,17 @@ void MapView::preLoad() {
     g_map.updateAttachedWidgets(static_self_cast<MapView>());
 }
 
+void MapView::keepLoaded() const
+{
+    // same thread that draws the map, so the visible tiles cannot change meanwhile
+    for (int_fast8_t z = m_floorMax; z >= m_floorMin; --z) {
+        for (const auto& tile : m_floors[z].cachedVisibleTiles.tiles) {
+            for (const auto& thing : tile->getThings())
+                thing->keepLoaded();
+        }
+    }
+}
+
 void MapView::drawFloor()
 {
     const auto& cameraPosition = m_posInfo.camera;
