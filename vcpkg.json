@@ -19,7 +19,7 @@
     },
     "libvorbis",
     "nlohmann-json",
-    "openal-soft",
+    { "name": "openal-soft", "platform": "!wasm32" },
     "openssl",
     "parallel-hashmap",
     "physfs",
