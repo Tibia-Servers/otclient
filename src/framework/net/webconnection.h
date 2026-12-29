@@ -66,6 +66,9 @@ public:
 protected:
     bool sendPacket(uint8_t* buffer, uint16_t size);
 
+    // el servidor o el navegador han cortado: avisa al juego en vez de quedarse "conectando"
+    void onSocketClosed(const std::error_code& error);
+
     void internal_write();
     void onWrite(const std::shared_ptr<asio::streambuf>&
                  outputStream);
@@ -90,5 +93,6 @@ protected:
     stdext::timer m_activityTimer;
 
     asio::streambuf m_inputStream;
+    std::mutex m_inputMutex; // los datos llegan desde el hilo del navegador
 };
 #endif

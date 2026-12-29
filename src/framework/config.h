@@ -31,6 +31,23 @@ static constexpr float DEFAULT_DISPLAY_DENSITY = 1.f;
 #define LZMA_HEADER_SIZE LZMA_PROPS_SIZE + 8
 #define SPRITE_SHEET_WIDTH_BYTES 384 * 4
 
+#ifdef __EMSCRIPTEN__
+// Cliente web: la clave no esta en el codigo. Aqui va un hueco de 64 letras que se rellena
+// en el .wasm ya compilado (web_cliente/poner_clave.py). Sin rellenar solo lee archivos sin cifrar.
+#define ENABLE_ENCRYPTION 1
+#define ENABLE_ENCRYPTION_BUILDER 0
+#include <string>
+inline std::string webAssetKey()
+{
+    static const volatile char slot[] = "NMWEBKEY:0123456789012345678901234567890123456789012345678901234567890123";
+    std::string key;
+    for (int i = 9; i < 73; ++i)
+        key.push_back(static_cast<char>(slot[i] ^ (i % 7)));
+    return key;
+}
+#define ENCRYPTION_PASSWORD webAssetKey()
+#define ENCRYPTION_HEADER "NMWEB1"
+#else
 // ENCRYPTION SYSTEM
 // Enable client encryption
 #define ENABLE_ENCRYPTION 0
@@ -41,6 +58,7 @@ static constexpr float DEFAULT_DISPLAY_DENSITY = 1.f;
 #define ENCRYPTION_PASSWORD AY_OBFUSCATE("SET_YOUR_PASSWORD_HERE")
 // do not insert special characters in the header (ONLY UPPERCASE LETTERS, LOWERCASE LETTERS AND NUMBERS) | example: #define ENCRYPTION_HEADER AY_OBFUSCATE("21UsO5ARfRnIScs415BNMab")
 #define ENCRYPTION_HEADER AY_OBFUSCATE("SET_YOUR_HEADER_HERE")
+#endif
 
 // DISCORD RPC (https://discord.com/developers/applications)
 // Enable Discord Rich Presence

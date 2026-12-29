@@ -75,12 +75,28 @@ void WebConnection::close()
     m_errorCallback = nullptr;
     m_recvCallback = nullptr;
 
-    m_inputStream.consume(m_inputStream.size());
+    {
+        std::scoped_lock lock(m_inputMutex);
+        m_inputStream.consume(m_inputStream.size());
+    }
 
     //Workaround for the abrupt termination of the websocket
     g_dispatcher.addEvent([] {
         g_game.forceLogout();
     });
+}
+
+void WebConnection::onSocketClosed(const std::error_code& error)
+{
+    if (!m_connected && !m_connecting)
+        return;
+
+    // sin partida en marcha el error lo ensena la pantalla de entrada; con partida, close() la termina
+    const auto errorCallback = m_errorCallback;
+    const bool playing = g_game.isOnline();
+    close();
+    if (!playing && errorCallback)
+        g_dispatcher.addEvent([errorCallback, error] { errorCallback(error); });
 }
 
 void WebConnection::connect(const std::string_view host, uint16_t port, const std::function<void()>& connectCallback, bool gameWorld)
@@ -97,7 +113,7 @@ void WebConnection::connect(const std::string_view host, uint16_t port, const st
     // Nemesisot web: se habla con el puente de la misma pagina (/ws/<puerto>), nunca con otro servidor
     char base[256] = {};
     EM_ASM({
-        var u = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/';
+        var u = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + location.pathname.replace(/[^\/]*$/, '') + 'ws/';
         for (var i = 0; i < u.length && i < $1 - 1; ++i) HEAPU8[$0 + i] = u.charCodeAt(i);
         HEAPU8[$0 + i] = 0;
     }, base, static_cast<int>(sizeof(base)));
@@ -137,18 +153,13 @@ void WebConnection::connect(const std::string_view host, uint16_t port, const st
 
     emscripten_websocket_set_onerror_callback(m_websocket, this, ([](int /*eventType*/, const EmscriptenWebSocketErrorEvent* /*event*/, void* userData) -> EM_BOOL {
         WebConnection* webConnection = static_cast<WebConnection*>(userData);
-        if (webConnection->m_errorCallback) {
-            emscripten_dispatch_to_thread(webConnection->m_pthread, EM_FUNC_SIG_VI, reinterpret_cast<void*>(runOnErrorCallback), nullptr, &webConnection->m_errorCallback);
-        }
-        if (webConnection->m_connected || webConnection->m_connecting) {
-            webConnection->close();
-        }
+        webConnection->onSocketClosed(asio::error::connection_refused);
         return EM_TRUE;
     }));
 
     emscripten_websocket_set_onclose_callback(m_websocket, this, ([](int /*eventType*/, const EmscriptenWebSocketCloseEvent* /*event*/, void* userData) -> EM_BOOL {
         WebConnection* webConnection = static_cast<WebConnection*>(userData);
-        webConnection->close();
+        webConnection->onSocketClosed(asio::error::connection_reset);
         return EM_TRUE;
     }));
 
@@ -162,6 +173,7 @@ void WebConnection::connect(const std::string_view host, uint16_t port, const st
         uint8_t* const data = webSocketEvent->data;
         auto webConnection = static_cast<WebConnection*>(userData);
 
+        std::scoped_lock lock(webConnection->m_inputMutex);
         std::ostream os(&webConnection->m_inputStream);
         os.write((const char*)data, numBytes);
         os.flush();
@@ -235,7 +247,12 @@ void WebConnection::read(const uint16_t size, const RecvCallback& callback, int 
         return;
     }
 
-    if (m_inputStream.size() < size) {
+    size_t available;
+    {
+        std::scoped_lock lock(m_inputMutex);
+        available = m_inputStream.size();
+    }
+    if (available < size) {
         emscripten_thread_sleep(10);
         g_dispatcher.addEvent(std::move(retry));
         return;
@@ -263,13 +280,20 @@ void WebConnection::onRecv(const uint16_t recvSize)
 {
     m_activityTimer.restart();
 
-    if (m_connected) {
-        if (m_recvCallback) {
-            const auto* header = asio::buffer_cast<const char*>(m_inputStream.data());
-            m_recvCallback((uint8_t*)header, recvSize);
-        }
+    // copia propia: mientras se procesa pueden seguir llegando datos por el otro hilo
+    std::vector<uint8_t> packet(recvSize);
+    {
+        std::scoped_lock lock(m_inputMutex);
+        if (m_inputStream.size() < recvSize)
+            return;
+        asio::buffer_copy(asio::buffer(packet), m_inputStream.data());
+        m_inputStream.consume(recvSize);
     }
-    m_inputStream.consume(recvSize);
+
+    if (m_connected && m_recvCallback) {
+        const auto callback = m_recvCallback;
+        callback(packet.data(), recvSize);
+    }
 }
 
 void WebConnection::onTimeout()
