@@ -132,7 +132,6 @@ void SoundManager::poll()
 {
     AutoStat s(STATS_MAIN, "PollSounds");
     static ticks_t lastUpdate = 0;
-    static uint_fast8_t soundsErased = 0;
 
     const ticks_t now = g_clock.millis();
 
@@ -179,7 +178,6 @@ void SoundManager::poll()
         source->update();
 
         if (!source->isPlaying()) {
-            ++soundsErased;
             it = m_sources.erase(it);
         } else
             ++it;
@@ -193,11 +191,7 @@ void SoundManager::poll()
         alcProcessContext(m_context);
     }
 
-    // temp fix for memory leak
-    if (soundsErased > 25) {
-        soundsErased = 0;
-        GarbageCollection::lua();
-    }
+    // Nemesisot 30-dic-2026: sin recogida completa de Lua cada 25 sonidos (paraba el juego ~70 ms)
 }
 
 void SoundManager::setAudioEnabled(const bool enable)
